@@ -235,10 +235,9 @@ namespace RC
 
         if (lua_data.scheduled_for_removal)
         {
-            auto native_hook_pre_id_it = LuaMod::m_generic_hook_id_to_native_hook_id.find(lua_data.pre_callback_id);
             auto function_name_no_prefix = get_function_name_without_prefix(lua_data.unreal_function->GetFullName());
-            Output::send<LogLevel::Verbose>(STR("Unregistering native pre-hook ({}) for {}\n"), native_hook_pre_id_it->first, function_name_no_prefix);
-            lua_data.unreal_function->UnregisterHook(native_hook_pre_id_it->second);
+            Output::send<LogLevel::Verbose>(STR("Unregistering native pre-hook ({}) for {}\n"), lua_data.pre_callback_id, function_name_no_prefix);
+            lua_data.unreal_function->UnregisterHook(lua_data.pre_callback_id);
         }
 
         // No longer promising to be in the game thread
@@ -408,10 +407,9 @@ namespace RC
 
         if (lua_data.scheduled_for_removal)
         {
-            auto native_hook_post_id_it = LuaMod::m_generic_hook_id_to_native_hook_id.find(lua_data.post_callback_id);
             auto function_name_no_prefix = get_function_name_without_prefix(lua_data.unreal_function->GetFullName());
-            Output::send<LogLevel::Verbose>(STR("Unregistering native post-hook ({}) for {}\n"), native_hook_post_id_it->first, function_name_no_prefix);
-            lua_data.unreal_function->UnregisterHook(native_hook_post_id_it->second);
+            Output::send<LogLevel::Verbose>(STR("Unregistering native post-hook ({}) for {}\n"), lua_data.post_callback_id, function_name_no_prefix);
+            lua_data.unreal_function->UnregisterHook(lua_data.post_callback_id);
 
             auto mod = get_mod_ref(lua_data.lua);
             luaL_unref(lua_data.lua.get_lua_state(), LUA_REGISTRYINDEX, lua_data.lua_callback_ref);
@@ -419,14 +417,19 @@ namespace RC
             {
                 luaL_unref(lua_data.lua.get_lua_state(), LUA_REGISTRYINDEX, lua_data.lua_post_callback_ref);
             }
+            // No longer promising to be in the game thread
+            set_is_in_game_thread(lua_data.lua, false);
+
             luaL_unref(mod->lua().get_lua_state(), LUA_REGISTRYINDEX, lua_data.lua_thread_ref);
             std::erase_if(g_hooked_script_function_data, [&](const std::unique_ptr<LuaUnrealScriptFunctionData>& elem) {
                 return elem.get() == &lua_data;
             });
         }
-
-        // No longer promising to be in the game thread
-        set_is_in_game_thread(lua_data.lua, false);
+        else
+        {
+            // No longer promising to be in the game thread
+            set_is_in_game_thread(lua_data.lua, false);
+        }
     }
 
     static auto register_input_globals(const LuaMadeSimple::Lua& lua) -> void
@@ -1785,10 +1788,15 @@ Overloads:
                 if (native_hook_pre_id_it != LuaMod::m_generic_hook_id_to_native_hook_id.end() &&
                     native_hook_post_id_it != LuaMod::m_generic_hook_id_to_native_hook_id.end())
                 {
+                    auto native_pre_id = native_hook_pre_id_it->second;
+                    auto native_post_id = native_hook_post_id_it->second;
                     const auto hook_data = std::ranges::find_if(g_hooked_script_function_data, [&](const std::unique_ptr<LuaUnrealScriptFunctionData>& elem) {
-                        return elem->post_callback_id == post_id && elem->pre_callback_id == pre_id;
+                        return elem->post_callback_id == native_post_id && elem->pre_callback_id == native_pre_id;
                     });
-                    hook_data->get()->scheduled_for_removal = true;
+                    if (hook_data != g_hooked_script_function_data.end())
+                    {
+                        hook_data->get()->scheduled_for_removal = true;
+                    }
                 }
                 else
                 {
